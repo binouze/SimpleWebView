@@ -79,3 +79,40 @@ this repository and put it in the `Assets/Plugins` folder of your project.
     }
     
 ```
+
+## Trusted Web Activity (Android)
+
+A TWA is Chrome without any browser UI (no address bar, no menu), with all of Chrome's autofill. Every site opened
+in it must declare the app in `https://<domain>/.well-known/assetlinks.json` (package name and SHA-256 of the signing
+certificate), otherwise Chrome shows its address bar.
+
+```csharp
+    // early (e.g. after login): binds the browser and verifies the app <-> site links, which can take seconds
+    SimpleWebView.WarmupTwa( "https://my.site.com", "https://other.site.com" );
+
+    // later
+    if( SimpleWebView.TwaAvailable() )
+        SimpleWebView.OpenTwa( url, new[]{ "https://my.site.com", "https://other.site.com" }, datas => { ... },
+                               statusBarColor: Color.black, splashImagePath: pathToJpg, splashVeil: 0.7f );
+    else
+        SimpleWebView.OpenCustomTab( url, datas => { ... }, barColor: Color.black ); // stripped-down Custom Tab
+```
+
+- `origins`: the origin of `url` first (it must be verified to launch without the address bar), then the origins
+  reached by redirection (passed to Chrome as additional trusted origins).
+- `OpenTwa` waits up to 3 s for a pending verification, then launches anyway. If the browser can't be bound, it
+  opens a Custom Tab.
+- `OpenCustomTab`: a Custom Tab with as little browser UI as allowed: bars in `barColor`, dark theme, no title,
+  share, bookmarks, download, "open in browser" or instant apps; close button on the right, fade animations. The
+  address bar (domain) and the menu stay (imposed by the browser). Elsewhere than Android: `OpenWebView`.
+- `ForceCustomTab = true` makes `TwaAvailable()` return false, to test the Custom Tab fallback.
+- Splash screen (optional): the host app declares this provider in its manifest:
+
+```xml
+<provider android:name="com.binouze.SimpleWebViewFileProvider" android:authorities="${applicationId}.swv.fichiers"
+          android:exported="false" android:grantUriPermissions="true">
+  <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/swv_fichiers" />
+</provider>
+```
+
+with `res/xml/swv_fichiers.xml`: `<paths><files-path name="twa_splash" path="twa_splash/" /></paths>`.

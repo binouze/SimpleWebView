@@ -39,7 +39,8 @@ namespace com.binouze
         [DllImport( "__Internal")]
         private static extern void WK_setInspectable(bool inspectable);
         #elif UNITY_ANDROID
-        private const string AndroidClass = "com.binouze.SimpleWebView";
+        private const string AndroidClass    = "com.binouze.SimpleWebView";
+        private const string AndroidTwaClass = "com.binouze.SimpleWebViewTwa";
         #endif
         
         private static void Log( string str )
@@ -174,6 +175,125 @@ namespace com.binouze
             WK_openFrame(url);
             #endif
             */
+        }
+
+        // -------------------------------------------------------------------------------------------------------------
+        // TWA (Android) : Chrome sans interface, toute son autocompletion. Voir SimpleWebViewTwa.java et le README.
+
+        /// <summary>
+        /// (Android, debug) si true, TwaAvailable() répond false : l'appelant ouvre alors un Custom Tab (test du repli)
+        /// </summary>
+        public static bool ForceCustomTab;
+
+        /// <summary>
+        /// (Android) le navigateur choisi par Android fournit-il les Trusted Web Activities ? Toujours false ailleurs.
+        /// Si false, ouvrir avec OpenWebView (Custom Tab).
+        /// </summary>
+        [UsedImplicitly]
+        public static bool TwaAvailable()
+        {
+            if( ForceCustomTab )
+                return false;
+
+            #if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using var player = new AndroidJavaClass( "com.unity3d.player.UnityPlayer" );
+                using var act    = player.GetStatic<AndroidJavaObject>( "currentActivity" );
+                using var cls    = new AndroidJavaClass( AndroidTwaClass );
+                return cls.CallStatic<bool>( "isAvailable", act );
+            }
+            catch( Exception e )
+            {
+                Debug.LogException( e );
+                return false;
+            }
+            #else
+            return false;
+            #endif
+        }
+
+        /// <summary>
+        /// (Android) préchauffage d'une TWA : lie le navigateur et fait vérifier le lien appli/site des origines
+        /// (https://domaine), bien avant l'ouverture. Sans effet si déjà fait ; à rappeler sans crainte.
+        /// </summary>
+        [UsedImplicitly]
+        public static void WarmupTwa( params string[] origins )
+        {
+            Log( $"WarmupTwa {string.Join( ",", origins )}" );
+
+            #if UNITY_ANDROID && !UNITY_EDITOR
+            using var player = new AndroidJavaClass( "com.unity3d.player.UnityPlayer" );
+            using var act    = player.GetStatic<AndroidJavaObject>( "currentActivity" );
+            using var cls    = new AndroidJavaClass( AndroidTwaClass );
+            cls.CallStatic( "warmup", act, string.Join( ",", origins ) );
+            #endif
+        }
+
+        /// <summary>
+        /// (Android) ouvre url en TWA, suivie comme une webview (OnData à la fermeture, deep link compris).
+        /// origins : l'origine de url d'abord, puis celles des redirections. statusBarColor : barres système.
+        /// splashImagePath : image de l'écran de démarrage (null = aucun), assombrie par splashVeil (0 à 1).
+        /// Ailleurs qu'Android : OpenWebView.
+        /// </summary>
+        [UsedImplicitly]
+        public static void OpenTwa( string url, string[] origins, Action<string> OnData, Color32 statusBarColor, string splashImagePath = null, float splashVeil = 0f )
+        {
+            #if UNITY_ANDROID && !UNITY_EDITOR
+            Log( "OpenTwa" );
+
+            SetInstance();
+            CloseWebView();
+
+            PopupClosed     = null;
+            PopupClosedWait = OnData;
+            HasWebView      = true;
+            HasWebViewFocus = false;
+
+            OnIframeOpen?.Invoke();
+
+            var couleur = (statusBarColor.a << 24) | (statusBarColor.r << 16) | (statusBarColor.g << 8) | statusBarColor.b;
+            using var player = new AndroidJavaClass( "com.unity3d.player.UnityPlayer" );
+            using var act    = player.GetStatic<AndroidJavaObject>( "currentActivity" );
+            using var cls    = new AndroidJavaClass( AndroidTwaClass );
+            cls.CallStatic( "open", act, url, string.Join( ",", origins ?? Array.Empty<string>() ), couleur, splashImagePath ?? "", splashVeil );
+            #else
+            OpenWebView( url, OnData );
+            #endif
+        }
+
+        /// <summary>
+        /// (Android) ouvre url dans un Custom Tab au plus dépouillé, typiquement le repli d'OpenTwa quand TwaAvailable()
+        /// est false : barres à la couleur donnée, thème sombre, ni titre, ni partage, ni favoris, ni téléchargement, ni
+        /// bouton « ouvrir dans le navigateur », croix à droite, fondu. Suivi comme une webview (OnData à la fermeture).
+        /// Navigateur sans Custom Tab : navigateur externe. Ailleurs qu'Android : OpenWebView.
+        /// </summary>
+        [UsedImplicitly]
+        public static void OpenCustomTab( string url, Action<string> OnData, Color32 barColor )
+        {
+            #if UNITY_ANDROID && !UNITY_EDITOR
+            Log( "OpenCustomTab" );
+
+            SetInstance();
+            CloseWebView();
+
+            PopupClosed     = null;
+            PopupClosedWait = OnData;
+            HasWebView      = true;
+            HasWebViewFocus = false;
+
+            OnIframeOpen?.Invoke();
+
+            var couleur = (barColor.a << 24) | (barColor.r << 16) | (barColor.g << 8) | barColor.b;
+            using var cls = new AndroidJavaClass( AndroidClass );
+            if( !cls.CallStatic<bool>( "OpenCustomTab", url, AutoCloseWebViewOnAppRefocus, couleur ) )
+            {
+                Log( "CustomTab not available, opening external browser" );
+                Application.OpenURL( url );
+            }
+            #else
+            OpenWebView( url, OnData );
+            #endif
         }
 
         [UsedImplicitly]
