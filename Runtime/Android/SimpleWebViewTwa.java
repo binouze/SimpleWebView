@@ -51,6 +51,13 @@ import java.util.Set;
  * L'appli hote doit declarer le provider com.binouze.SimpleWebViewFileProvider avec l'autorite
  * <paquet>.swv.fichiers et un chemin files-path "twa_splash/" (voir README).
  *
+ * Garde de chargement (1.4.0, facultative : delaiMs > 0) : si la page n'a pas fini son premier chargement au bout du
+ * delai (NAVIGATION_FINISHED), ou si ce chargement echoue (NAVIGATION_FAILED), la TWA est fermee et Unity recoit
+ * « erreur_chargement:<raison> » (delai, reseau) par OnPopupData, comme un lien profond de retour. Le minuteur est natif :
+ * Unity est en pause tant que la TWA est devant. Une erreur HTTP n'est pas visible d'ici (la page s'affiche) : au site de
+ * renvoyer lui-meme vers l'appli. Fermer la TWA : relancer l'activite de l'appli avec CLEAR_TOP | SINGLE_TOP, la TWA etant
+ * lancee dans la tache de l'appli (rien dans l'API des Custom Tabs pour la fermer).
+ *
  * Journal : tag SimpleWebView, lignes « twa ». Les URL ne sont jamais journalisees avec leur requete.
  */
 public class SimpleWebViewTwa
@@ -71,6 +78,10 @@ public class SimpleWebViewTwa
     private static final Set<String>           originesVerifiees = new HashSet<>();
     private static final Set<String>           originesAttendues = new HashSet<>();
     private static Runnable                    lancementEnAttente;
+
+    // garde de chargement de la TWA ouverte : le minuteur arme (null = pas de garde en cours) et l'activite a ramener
+    private static Runnable                    gardeEnCours;
+    private static java.lang.ref.WeakReference<Activity> activiteGarde;
 
     // -----------------------------------------------------------------------------------------------------------------
 
@@ -104,16 +115,24 @@ public class SimpleWebViewTwa
     public static void open(final Activity act, final String url, final String origines, final int couleur,
                             final String cheminSplash, final float voile)
     {
+        open(act, url, origines, couleur, cheminSplash, voile, 0);
+    }
+
+    /** comme open ci-dessus, avec la garde de chargement : delaiMs > 0 (voir l'en-tete), 0 = pas de garde */
+    public static void open(final Activity act, final String url, final String origines, final int couleur,
+                            final String cheminSplash, final float voile, final int delaiMs)
+    {
         act.runOnUiThread(() -> {
+            desarmerGarde("nouvelle ouverture");
             final List<String> liste = decouper(origines);
             final String principale = liste.isEmpty() ? origineDe(url) : liste.get(0);
             if( session != null && originesVerifiees.contains(principale) )
             {
                 Log.d(TAG, "twa : lien deja verifie, lancement immediat");
-                lancer(act, url, liste, couleur, cheminSplash, voile);
+                lancer(act, url, liste, couleur, cheminSplash, voile, delaiMs);
                 return;
             }
-            final Runnable lancement = () -> lancer(act, url, liste, couleur, cheminSplash, voile);
+            final Runnable lancement = () -> lancer(act, url, liste, couleur, cheminSplash, voile, delaiMs);
             lancementEnAttente = lancement;
             if( liste.isEmpty() ) liste.add(principale);
             assurerSession(act, liste);
@@ -187,6 +206,12 @@ public class SimpleWebViewTwa
                             }
                         });
                     }
+
+                    // evenements de l'onglet (garde de chargement) : envoyes par Chrome hors du thread principal
+                    @Override public void onNavigationEvent(int evenement, Bundle extras)
+                    {
+                        principal.post(() -> surNavigation(evenement));
+                    }
                 });
                 paquetLie = paquet;
                 if( session == null ) { Log.e(TAG, "twa : session refusee par " + paquet); echecLiaison(); return; }
@@ -226,7 +251,7 @@ public class SimpleWebViewTwa
         }
     }
 
-    private static void lancer(Activity act, String url, List<String> origines, int couleur, String cheminSplash, float voile)
+    private static void lancer(Activity act, String url, List<String> origines, int couleur, String cheminSplash, float voile, int delaiMs)
     {
         if( session == null )
         {
@@ -236,7 +261,7 @@ public class SimpleWebViewTwa
         }
         if( cheminSplash == null || cheminSplash.isEmpty() || !serviceDeclare(act, paquetLie, CATEGORIE_DEMARRAGE) )
         {
-            lancerTwa(act, url, origines, couleur, null);
+            lancerTwa(act, url, origines, couleur, null, delaiMs);
             return;
         }
         final long t0 = System.currentTimeMillis();
@@ -281,11 +306,11 @@ public class SimpleWebViewTwa
                 Log.e(TAG, "twa : ecran de demarrage", t);
             }
             final Bundle p = params;
-            principal.post(() -> lancerTwa(act, url, origines, couleur, p));
+            principal.post(() -> lancerTwa(act, url, origines, couleur, p, delaiMs));
         }, "twa_splash").start();
     }
 
-    private static void lancerTwa(Activity act, String url, List<String> origines, int couleur, Bundle splash)
+    private static void lancerTwa(Activity act, String url, List<String> origines, int couleur, Bundle splash, int delaiMs)
     {
         try
         {
@@ -303,12 +328,92 @@ public class SimpleWebViewTwa
             if( origines.size() > 1 ) b.setAdditionalTrustedOrigins(origines.subList(1, origines.size()));
             if( splash != null ) b.setSplashScreenParams(splash);
             b.build(session).launchTrustedWebActivity(act);
-            Log.d(TAG, "twa : lancee" + (splash != null ? " avec ecran de demarrage" : ""));
+            Log.d(TAG, "twa : lancee" + (splash != null ? " avec ecran de demarrage" : "")
+                    + (delaiMs > 0 ? ", garde de " + delaiMs + " ms" : ""));
+            armerGarde(act, delaiMs);
         }
         catch( Throwable t )
         {
             Log.e(TAG, "twa : lancement, repli Custom Tab", t);
             SimpleWebView.OpenCustomTab(url, true, couleur);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // garde de chargement
+
+    private static void armerGarde(Activity act, int delaiMs)
+    {
+        desarmerGarde(null);
+        if( delaiMs <= 0 ) return;
+        activiteGarde = new java.lang.ref.WeakReference<>(act);
+        final Runnable garde = new Runnable() {
+            @Override public void run()
+            {
+                if( gardeEnCours != this ) return;
+                fermerSurErreur("delai");
+            }
+        };
+        gardeEnCours = garde;
+        principal.postDelayed(garde, delaiMs);
+    }
+
+    /** coupe la garde en cours, s'il y en a une ; pourquoi : journalise (null = rien) */
+    private static void desarmerGarde(String pourquoi)
+    {
+        if( gardeEnCours == null ) return;
+        principal.removeCallbacks(gardeEnCours);
+        gardeEnCours = null;
+        if( pourquoi != null ) Log.d(TAG, "twa : garde levee (" + pourquoi + ")");
+    }
+
+    private static void surNavigation(int evenement)
+    {
+        Log.d(TAG, "twa : navigation " + nomEvenement(evenement) + (gardeEnCours != null ? " (garde armee)" : ""));
+        if( gardeEnCours == null ) return;
+        switch( evenement )
+        {
+            case CustomTabsCallback.NAVIGATION_FINISHED: desarmerGarde("page chargee"); break;
+            // l'onglet quitte l'ecran (croix de la page, lien de retour, touche Retour) : plus rien a garder
+            case CustomTabsCallback.TAB_HIDDEN:          desarmerGarde("onglet cache"); break;
+            case CustomTabsCallback.NAVIGATION_FAILED:   fermerSurErreur("reseau"); break;
+            default: break;
+        }
+    }
+
+    /** ferme la TWA (relance de l'activite de l'appli, CLEAR_TOP) et rend « erreur_chargement:<raison> » a Unity */
+    private static void fermerSurErreur(String raison)
+    {
+        desarmerGarde(null);
+        Activity act = activiteGarde != null ? activiteGarde.get() : null;
+        activiteGarde = null;
+        Log.w(TAG, "twa : fermeture sur erreur de chargement : " + raison);
+        // donnee d'abord : Unity la traite a sa reprise, comme celle d'un lien profond de retour
+        com.unity3d.player.UnityPlayer.UnitySendMessage("_Extern_WebViewLight", "OnPopupData", "erreur_chargement:" + raison);
+        if( act == null ) { Log.e(TAG, "twa : activite perdue, la TWA reste ouverte"); return; }
+        try
+        {
+            Intent i = new Intent(act, act.getClass());
+            i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            act.startActivity(i);
+        }
+        catch( Throwable t )
+        {
+            Log.e(TAG, "twa : retour a l'appli", t);
+        }
+    }
+
+    private static String nomEvenement(int e)
+    {
+        switch( e )
+        {
+            case CustomTabsCallback.NAVIGATION_STARTED:  return "STARTED";
+            case CustomTabsCallback.NAVIGATION_FINISHED: return "FINISHED";
+            case CustomTabsCallback.NAVIGATION_FAILED:   return "FAILED";
+            case CustomTabsCallback.NAVIGATION_ABORTED:  return "ABORTED";
+            case CustomTabsCallback.TAB_SHOWN:           return "TAB_SHOWN";
+            case CustomTabsCallback.TAB_HIDDEN:          return "TAB_HIDDEN";
+            default:                                     return String.valueOf(e);
         }
     }
 }

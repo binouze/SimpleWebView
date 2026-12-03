@@ -39,7 +39,46 @@ import UIKit
     @objc public static func closeWkWv()
     {
         curWV?.forceDismiss();
+        curFullscreen?.fermer()
+        curFullscreen = nil
     }
+
+    // MARK: - vue plein ecran (1.4.0, SWVFullscreenViewController)
+
+    @objc public static var curFullscreen : SWVFullscreenViewController?
+
+    /// ouvre url en plein ecran ; cheminSplash : image de l'ecran de demarrage ("" = aucune) ; couleurFond : ARGB ;
+    /// delai : garde de chargement en secondes (0 = aucune)
+    @objc public static func openFullscreen( unityviewcontroller:UIViewController, url:String, cheminSplash:String, couleurFond:Int, delai:Double, delegue:SWVFullscreenDelegate )
+    {
+        curFullscreen?.fermer()
+
+        let vc = SWVFullscreenViewController()
+        vc.url          = URL(string: url)
+        vc.cheminSplash = cheminSplash
+        vc.couleurFond  = UIColor(red:   CGFloat((couleurFond >> 16) & 0xFF) / 255,
+                                  green: CGFloat((couleurFond >> 8)  & 0xFF) / 255,
+                                  blue:  CGFloat(couleurFond         & 0xFF) / 255,
+                                  alpha: 1)
+        vc.delaiMax     = delai
+        vc.delegue      = delegue
+
+        unityviewcontroller.present(vc, animated: true)
+        curFullscreen = vc
+    }
+
+    /// lance le processus WebContent avant la premiere ouverture plein ecran ; libere sur alerte memoire
+    @objc public static func warmupFullscreen()
+    {
+        SWVFullscreenViewController.prechauffer()
+        if !observeMemoire
+        {
+            observeMemoire = true
+            NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main)
+            { _ in SWVFullscreenViewController.liberer() }
+        }
+    }
+    private static var observeMemoire = false
 
     // rend les prochaines webviews inspectables depuis Safari (iOS 16.4+, sans effet avant)
     @objc public static func setInspectable(inspectable:Bool)

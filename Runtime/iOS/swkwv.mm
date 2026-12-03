@@ -42,6 +42,36 @@ showNavigationButtons:(Boolean)showNavigationButtons
 }
 @end
 
+// vue plein ecran (1.4.0) : Unity en pause tant qu'elle est ouverte, repris AVANT d'envoyer le message pour qu'il parte
+// tout de suite
+static bool swvUnityEnPause = false;
+
+static void swvReprendreUnity()
+{
+    if( !swvUnityEnPause )
+        return;
+    swvUnityEnPause = false;
+    UnityPause(0);
+}
+
+@interface swvPleinEcran : NSObject <SWVFullscreenDelegate>
+@end
+
+@implementation swvPleinEcran
+- (void)ondismiss
+{
+    swvReprendreUnity();
+    UnitySendMessage("_Extern_WebViewLight", "OnPopupClosed", "");
+}
+- (void)ondataWithStr:(NSString *)str
+{
+    swvReprendreUnity();
+    UnitySendMessage("_Extern_WebViewLight", "OnPopupData", (const char*) [str UTF8String]);
+}
+@end
+
+// le delegue de la vue est faible : gardé ici le temps de la vue
+static swvPleinEcran* swvDeleguePleinEcran = nil;
 
 
 extern "C"
@@ -69,6 +99,35 @@ extern "C"
     void WK_closeFrame()
     {
         [SmartWK closeWkWv];
+        swvReprendreUnity();
+    }
+
+    void WK_openFullscreen(const char *curl, const char *ccheminSplash, int couleurFond, float delai)
+    {
+        if( isInit != TRUE )
+            init();
+
+        NSString* url    = [NSString stringWithCString:curl encoding:NSUTF8StringEncoding];
+        NSString* chemin = [NSString stringWithCString:(ccheminSplash ? ccheminSplash : "") encoding:NSUTF8StringEncoding];
+
+        swvDeleguePleinEcran = [[swvPleinEcran alloc] init];
+        [SmartWK openFullscreenWithUnityviewcontroller:UnityGetGLViewController()
+                                                   url:url
+                                          cheminSplash:chemin
+                                           couleurFond:couleurFond
+                                                 delai:delai
+                                               delegue:swvDeleguePleinEcran];
+
+        if( !swvUnityEnPause )
+        {
+            swvUnityEnPause = true;
+            UnityPause(1);
+        }
+    }
+
+    void WK_warmupFullscreen()
+    {
+        [SmartWK warmupFullscreen];
     }
     
     void WK_setInspectable(bool inspectable)

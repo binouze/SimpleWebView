@@ -116,3 +116,35 @@ certificate), otherwise Chrome shows its address bar.
 ```
 
 with `res/xml/swv_fichiers.xml`: `<paths><files-path name="twa_splash" path="twa_splash/" /></paths>`.
+
+## Fullscreen web view (iOS)
+
+The iOS counterpart of the TWA: a full-screen `WKWebView` with no button and no bar (status bar hidden), over a
+splash image, faded in once the page has loaded. The page closes it by navigating to a data scheme (as with
+`OpenWebView`); links in `_blank` open in an `SFSafariViewController` on top. Unity is paused while it is open.
+
+```csharp
+    // early (e.g. after login): creates the web content process on about:blank, released on memory warning
+    SimpleWebView.WarmupFullscreen();
+
+    // later
+    SimpleWebView.OpenFullscreen( url, datas => { ... }, backgroundColor: Color.black, splashImagePath: pathToJpg );
+```
+
+Elsewhere than iOS, `OpenFullscreen` falls back to `OpenWebView`.
+
+## Loading guard (TWA and fullscreen)
+
+`OpenTwa` and `OpenFullscreen` take `maxLoadingDelay` (seconds, default 15, 0 = no guard). Without a button, a page
+that never loads would trap the player: if the first load fails or doesn't finish in time, the view closes itself
+and `OnData` receives `SimpleWebView.PrefixeErreurChargement + reason`:
+
+| Reason | Android (TWA) | iOS (fullscreen) |
+|---|---|---|
+| `reseau` | `NAVIGATION_FAILED` | provisional navigation failed (cancellations excluded) |
+| `delai` | no `NAVIGATION_FINISHED` in time | nothing committed in time |
+| `http_<status>` | | main frame answered 400 or more |
+| `processus` | | web content process terminated (at any time) |
+
+On Android the guard is disarmed by the first finished navigation or when the tab is hidden; the app's activity is
+brought back to the front on close.

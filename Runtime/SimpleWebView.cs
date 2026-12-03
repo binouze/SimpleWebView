@@ -38,6 +38,10 @@ namespace com.binouze
         private static extern bool WK_CanOpenURL(string url);
         [DllImport( "__Internal")]
         private static extern void WK_setInspectable(bool inspectable);
+        [DllImport( "__Internal")]
+        private static extern void WK_openFullscreen(string url, string cheminSplash, int couleurFond, float delai);
+        [DllImport( "__Internal")]
+        private static extern void WK_warmupFullscreen();
         #elif UNITY_ANDROID
         private const string AndroidClass    = "com.binouze.SimpleWebView";
         private const string AndroidTwaClass = "com.binouze.SimpleWebViewTwa";
@@ -231,13 +235,21 @@ namespace com.binouze
         }
 
         /// <summary>
+        /// Donnée rendue à OnData (OpenTwa, OpenFullscreen) quand la garde de chargement ferme la webview :
+        /// « erreur_chargement:&lt;raison&gt; », raison = reseau, delai, http_&lt;statut&gt; (iOS), processus (iOS).
+        /// </summary>
+        public const string PrefixeErreurChargement = "erreur_chargement:";
+
+        /// <summary>
         /// (Android) ouvre url en TWA, suivie comme une webview (OnData à la fermeture, deep link compris).
         /// origins : l'origine de url d'abord, puis celles des redirections. statusBarColor : barres système.
         /// splashImagePath : image de l'écran de démarrage (null = aucun), assombrie par splashVeil (0 à 1).
+        /// maxLoadingDelay : garde de chargement en secondes (0 = aucune) : si la page n'a pas fini son premier
+        /// chargement à temps, ou s'il échoue, la TWA se ferme et OnData reçoit PrefixeErreurChargement + raison.
         /// Ailleurs qu'Android : OpenWebView.
         /// </summary>
         [UsedImplicitly]
-        public static void OpenTwa( string url, string[] origins, Action<string> OnData, Color32 statusBarColor, string splashImagePath = null, float splashVeil = 0f )
+        public static void OpenTwa( string url, string[] origins, Action<string> OnData, Color32 statusBarColor, string splashImagePath = null, float splashVeil = 0f, float maxLoadingDelay = 15f )
         {
             #if UNITY_ANDROID && !UNITY_EDITOR
             Log( "OpenTwa" );
@@ -256,9 +268,56 @@ namespace com.binouze
             using var player = new AndroidJavaClass( "com.unity3d.player.UnityPlayer" );
             using var act    = player.GetStatic<AndroidJavaObject>( "currentActivity" );
             using var cls    = new AndroidJavaClass( AndroidTwaClass );
-            cls.CallStatic( "open", act, url, string.Join( ",", origins ?? Array.Empty<string>() ), couleur, splashImagePath ?? "", splashVeil );
+            cls.CallStatic( "open", act, url, string.Join( ",", origins ?? Array.Empty<string>() ), couleur, splashImagePath ?? "", splashVeil,
+                            Mathf.Max( 0, Mathf.RoundToInt( maxLoadingDelay * 1000f ) ) );
             #else
             OpenWebView( url, OnData );
+            #endif
+        }
+
+        /// <summary>
+        /// (iOS) ouvre url en plein écran, à la manière d'une TWA : ni barre, ni adresse, ni bouton ; écran de démarrage
+        /// (splashImagePath, null = couleur de fond seule) jusqu'au premier chargement ; Unity en pause tant qu'elle est
+        /// ouverte. La page se ferme en naviguant vers un schéma de l'appli (CFBundleURLTypes), rendu à OnData. Liens
+        /// _blank dans un SFSafariViewController par-dessus. maxLoadingDelay : garde de chargement en secondes (0 =
+        /// aucune), comme OpenTwa, plus les erreurs HTTP (http_&lt;statut&gt;) et la perte du processus (processus).
+        /// Ailleurs qu'iOS : OpenWebView.
+        /// </summary>
+        [UsedImplicitly]
+        public static void OpenFullscreen( string url, Action<string> OnData, Color32 backgroundColor, string splashImagePath = null, float maxLoadingDelay = 15f )
+        {
+            #if UNITY_IOS && !UNITY_EDITOR
+            Log( "OpenFullscreen" );
+
+            SetInstance();
+            CloseWebView();
+
+            PopupClosed     = null;
+            PopupClosedWait = OnData;
+            HasWebView      = true;
+            HasWebViewFocus = false;
+
+            OnIframeOpen?.Invoke();
+
+            // comme OpenWebView sur iOS : le focus n'est pas rendu par Unity pendant une vue de l'appli
+            OnApplicationFocused( false );
+            var couleur = (backgroundColor.r << 16) | (backgroundColor.g << 8) | backgroundColor.b;
+            WK_openFullscreen( url, splashImagePath ?? "", couleur, Mathf.Max( 0f, maxLoadingDelay ) );
+            #else
+            OpenWebView( url, OnData );
+            #endif
+        }
+
+        /// <summary>
+        /// (iOS) préchauffage d'OpenFullscreen : lance le processus de WebKit (webview cachée sur about:blank) avant la
+        /// première ouverture ; libéré sur alerte mémoire. Sans effet si déjà fait, ou ailleurs qu'iOS.
+        /// </summary>
+        [UsedImplicitly]
+        public static void WarmupFullscreen()
+        {
+            #if UNITY_IOS && !UNITY_EDITOR
+            Log( "WarmupFullscreen" );
+            WK_warmupFullscreen();
             #endif
         }
 
