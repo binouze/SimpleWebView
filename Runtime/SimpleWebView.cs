@@ -494,19 +494,58 @@ namespace com.binouze
             else if( hasFocus && HasWebViewFocus )
             {
                 Log( "Stop focus webview => CLOSE" );
-                
+
                 HasWebView      = false;
                 HasWebViewFocus = false;
-                
-                PopupClosed?.Invoke(DatasReceived);
+
+                var rappel = PopupClosed;
                 PopupClosed     = null;
                 PopupClosedWait = null;
-                DatasReceived   = null;
-                
+
+                #if UNITY_ANDROID && !UNITY_EDITOR
+                // Android : la donnée (schéma de l'appli, garde de chargement) arrive APRÈS le retour du focus (30 à
+                // 140 ms mesurés sur l'A03 : UnitySendMessage et deepLinkActivated sont délivrés une fois le jeu repris).
+                // On l'attend un peu avant d'appeler le rappel, sinon il la reçoit vide. Le rappel global part tout de
+                // suite, comme avant : la vue est fermée, ce qui en dépend (loader, overlays) n'a pas à attendre.
+                if( DatasReceived == null && rappel != null && _instance != null )
+                {
+                    OnIframeClose?.Invoke();
+                    _instance.StartCoroutine( AttendreDonneeAvantFermeture( rappel ) );
+                    return;
+                }
+                #endif
+
+                TerminerFermeture( rappel );
+
                 // call the global handler as the frame is closed
                 OnIframeClose?.Invoke();
             }
         }
+
+        private static void TerminerFermeture( Action<string> rappel )
+        {
+            var donnee    = DatasReceived;
+            DatasReceived = null;
+            if( donnee != null )
+                Log( $"Fermeture avec la donnee {donnee}" );
+
+            rappel?.Invoke( donnee );
+        }
+
+        #if UNITY_ANDROID && !UNITY_EDITOR
+        /// <summary>Attente maximale de la donnée après le retour du focus (secondes, temps réel).</summary>
+        private const float cAttenteDonneeFermeture = 0.5f;
+
+        private static System.Collections.IEnumerator AttendreDonneeAvantFermeture( Action<string> rappel )
+        {
+            var debut = Time.realtimeSinceStartup;
+            while( DatasReceived == null && Time.realtimeSinceStartup - debut < cAttenteDonneeFermeture )
+                yield return null;
+
+            Log( $"Donnee attendue {(int)( ( Time.realtimeSinceStartup - debut ) * 1000 )} ms : {(DatasReceived ?? "aucune")}" );
+            TerminerFermeture( rappel );
+        }
+        #endif
 
         private static SimpleWebView _instance;
         private static void SetInstance() 

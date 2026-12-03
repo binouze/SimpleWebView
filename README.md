@@ -148,3 +148,6 @@ and `OnData` receives `SimpleWebView.PrefixeErreurChargement + reason`:
 
 On Android the guard is disarmed by the first finished navigation or when the tab is hidden; the app's activity is
 brought back to the front on close.
+
+On Android the data (app scheme or loading error) reaches Unity after the app has regained focus: the `OnData`
+callback waits for it up to 0.5 s, so a close without data (Back key) is reported 0.5 s later.
