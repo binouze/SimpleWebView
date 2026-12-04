@@ -130,6 +130,8 @@ The iOS counterpart of the TWA: a full-screen `WKWebView` with no button and no 
 splash image, faded in once the page has loaded. The page closes it by navigating to a data scheme (as with
 `OpenWebView`); links in `_blank` open in an `SFSafariViewController` on top. Unity is paused while it is open, unless
 `pauseUnity: false` (1.5.0): the game then keeps running behind the view, its music too (lower its frame rate meanwhile).
+The page may play sound without a user gesture (1.5.1: `mediaTypesRequiringUserActionForPlayback` empty), Web Audio
+included.
 
 ```csharp
     // early (e.g. after login): creates the web content process on about:blank, released on memory warning

@@ -57,6 +57,8 @@ public class SWVFullscreenViewController: UIViewController, WKNavigationDelegate
         c.processPool = SWVFullscreenViewController.pool
         c.websiteDataStore = WKWebsiteDataStore.default()
         c.allowsInlineMediaPlayback = true
+        // 1.5.1 : la page peut jouer du son sans geste (Web Audio et medias), ex. a l'arrivee de son premier ecran
+        c.mediaTypesRequiringUserActionForPlayback = []
         return c
     }
 
