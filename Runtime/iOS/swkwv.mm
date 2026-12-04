@@ -69,6 +69,13 @@ static void swvReprendreUnity()
     swvReprendreUnity();
     UnitySendMessage("_Extern_WebViewLight", "OnPopupData", (const char*) [str UTF8String]);
 }
+// message de la page (1.6.0) ; Unity en pause : il attendrait la reprise et partirait en retard, il est perdu
+- (void)onmessageWithStr:(NSString *)str
+{
+    if( swvUnityEnPause )
+        return;
+    UnitySendMessage("_Extern_WebViewLight", "OnPageMessage", (const char*) [str UTF8String]);
+}
 @end
 
 // le delegue de la vue est faible : gardé ici le temps de la vue
@@ -129,6 +136,11 @@ extern "C"
     void WK_warmupFullscreen()
     {
         [SmartWK warmupFullscreen];
+    }
+
+    void WK_setFullscreenMessages(bool actifs)
+    {
+        [SmartWK setMessagesWithActifs:actifs];
     }
     
     void WK_setInspectable(bool inspectable)

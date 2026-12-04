@@ -13,6 +13,10 @@
 //
 //  Unity est mis en pause par le pont (swkwv.mm) tant que la vue est ouverte : tout ce qui est minuteur est natif.
 //
+//  Messages de la page (1.6.0, messagesActifs, SmartWK.setMessages) : la page poste des chaines par
+//  window.webkit.messageHandlers.swv.postMessage(texte), rendues au delegue (onmessage) ; le gestionnaire n'existe dans
+//  la page que s'ils sont actifs a l'ouverture, la page peut donc le tester des son chargement.
+//
 
 import Foundation
 import UIKit
@@ -25,6 +29,22 @@ import SafariServices
     @objc func ondata( str : String )
     // vue fermee sans donnee (fermeture par le systeme)
     @objc func ondismiss()
+    // message de la page (1.6.0, si les messages sont actifs)
+    @objc func onmessage( str : String )
+}
+
+// relais des messages de la page : WKUserContentController garde son gestionnaire, la vue n'est tenue que faiblement
+private class SWVRelaisMessages: NSObject, WKScriptMessageHandler
+{
+    weak var vue: SWVFullscreenViewController?
+
+    init( _ vue: SWVFullscreenViewController ) { self.vue = vue }
+
+    func userContentController( _ userContentController: WKUserContentController, didReceive message: WKScriptMessage )
+    {
+        guard let texte = message.body as? String else { return }
+        vue?.messageDeLaPage(texte)
+    }
 }
 
 public class SWVFullscreenViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
@@ -50,6 +70,10 @@ public class SWVFullscreenViewController: UIViewController, WKNavigationDelegate
     // configuration partagee avec le prechauffage : meme pool de processus, magasin de donnees par defaut
     static let pool = WKProcessPool()
     static var prechauffee: WKWebView?
+
+    // messages de la page (1.6.0) : nom du gestionnaire dans la page, et s'il est pose aux prochaines ouvertures
+    static let nomMessages = "swv"
+    static var messagesActifs = false
 
     static func configuration() -> WKWebViewConfiguration
     {
@@ -121,7 +145,12 @@ public class SWVFullscreenViewController: UIViewController, WKNavigationDelegate
         view.addSubview(splash)
 
         // webview transparente par-dessus, qui le reste : la page peint son propre fond et recouvre l'ecran de demarrage
-        webView = WKWebView(frame: .zero, configuration: SWVFullscreenViewController.configuration())
+        let configuration = SWVFullscreenViewController.configuration()
+        if SWVFullscreenViewController.messagesActifs
+        {
+            configuration.userContentController.add(SWVRelaisMessages(self), name: SWVFullscreenViewController.nomMessages)
+        }
+        webView = WKWebView(frame: .zero, configuration: configuration)
         webView.isOpaque                  = false
         webView.backgroundColor           = .clear
         webView.scrollView.backgroundColor = .clear
@@ -174,6 +203,14 @@ public class SWVFullscreenViewController: UIViewController, WKNavigationDelegate
     {
         NotificationCenter.default.removeObserver(self)
         garde?.invalidate()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: SWVFullscreenViewController.nomMessages)
+    }
+
+    /// message de la page (SWVRelaisMessages) : rendu au delegue tant que la vue n'a pas rendu sa donnee
+    fileprivate func messageDeLaPage( _ texte: String )
+    {
+        if termine { return }
+        delegue?.onmessage(str: texte)
     }
 
     // MARK: - Fermeture

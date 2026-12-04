@@ -67,6 +67,12 @@ import UIKit
         curFullscreen = vc
     }
 
+    /// messages de la page (1.6.0) : pose le gestionnaire window.webkit.messageHandlers.swv aux prochaines ouvertures
+    @objc public static func setMessages( actifs:Bool )
+    {
+        SWVFullscreenViewController.messagesActifs = actifs
+    }
+
     /// lance le processus WebContent avant la premiere ouverture plein ecran ; libere sur alerte memoire
     @objc public static func warmupFullscreen()
     {

@@ -42,6 +42,8 @@ namespace com.binouze
         private static extern void WK_openFullscreen(string url, string cheminSplash, int couleurFond, float delai, [MarshalAs( UnmanagedType.U1 )] bool pauseUnity);
         [DllImport( "__Internal")]
         private static extern void WK_warmupFullscreen();
+        [DllImport( "__Internal")]
+        private static extern void WK_setFullscreenMessages([MarshalAs( UnmanagedType.U1 )] bool actifs);
         #elif UNITY_ANDROID
         private const string AndroidClass    = "com.binouze.SimpleWebView";
         private const string AndroidTwaClass = "com.binouze.SimpleWebViewTwa";
@@ -322,6 +324,25 @@ namespace com.binouze
             #endif
         }
 
+        private static Action<string> PageMessage;
+
+        /// <summary>
+        /// (iOS, 1.6.0) messages de la page de la vue plein écran vers le jeu : à poser avant OpenFullscreen, la page y a
+        /// alors window.webkit.messageHandlers.swv (absent sinon : elle peut le tester dès son chargement) et chaque chaîne
+        /// qu'elle y poste arrive à onMessage, dans le thread principal d'Unity, à sa frame suivante. Avec pauseUnity, les
+        /// messages sont perdus (Unity ne les recevrait qu'à sa reprise). null : coupés aux ouvertures suivantes.
+        /// Ailleurs qu'iOS : sans effet (Android : SimpleWebViewTwa.setMessages, en Java).
+        /// </summary>
+        [UsedImplicitly]
+        public static void SetFullscreenMessages( Action<string> onMessage )
+        {
+            PageMessage = onMessage;
+            #if UNITY_IOS && !UNITY_EDITOR
+            SetInstance();
+            WK_setFullscreenMessages( onMessage != null );
+            #endif
+        }
+
         /// <summary>
         /// (Android) ouvre url dans un Custom Tab au plus dépouillé, typiquement le repli d'OpenTwa quand TwaAvailable()
         /// est false : barres à la couleur donnée, thème sombre, ni titre, ni partage, ni favoris, ni téléchargement, ni
@@ -456,6 +477,13 @@ namespace com.binouze
         {
             Log( "OnPopupClosed" );
             OnApplicationFocused( true );
+        }
+
+        [UsedImplicitly]
+        public void OnPageMessage( string str )
+        {
+            Log( $"OnPageMessage {str}" );
+            PageMessage?.Invoke( str );
         }
 
         private static string DatasReceived;

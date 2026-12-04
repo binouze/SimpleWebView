@@ -162,6 +162,15 @@ splash image, faded in once the page has loaded. The page closes it by navigatin
 The page may play sound without a user gesture (1.5.1: `mediaTypesRequiringUserActionForPlayback` empty), Web Audio
 included.
 
+Messages from the page (1.6.0): with `SimpleWebView.SetFullscreenMessages( texte => ... )` set before `OpenFullscreen`,
+the page gets `window.webkit.messageHandlers.swv` (absent otherwise, so the page can test it as soon as it loads) and
+every string it posts there reaches the callback on Unity's main thread, at its next frame (the game must keep
+running: with `pauseUnity` they are dropped). `SetFullscreenMessages( null )` turns it off for the next openings.
+
+```js
+window.webkit?.messageHandlers?.swv?.postMessage('clic');
+```
+
 ```csharp
     // early (e.g. after login): creates the web content process on about:blank, released on memory warning
     SimpleWebView.WarmupFullscreen();
