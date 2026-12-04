@@ -129,21 +129,28 @@ app) and `true` on `TAB_SHOWN`, on the main thread. A Custom Tab fallback sends 
 The page can tell the app's native code when something happens (the card it shows has entered, so the app plays a
 sound: Chrome lets a page play sound only after a tap in it). In Java, before opening the TWA:
 `SimpleWebViewTwa.setMessages( "https://site", texte -> ... )`. After each page load in the TWA, the plugin asks Chrome
-(115 or later) for a PostMessage channel with that origin; once it is ready, the page receives a first message `"swv"`
-whose `event.ports[0]` is the port to the app, and every string the page posts on it reaches the listener, on the
-main thread. `setMessages( null, null )` turns it off. Requires, on top of the TWA link:
+(115 or later) for a PostMessage channel with that origin; once it is ready, Chrome hands the page the port to the
+app in a first `message` event with **empty data** and an `android-app://<host>` origin (`event.ports[0]`; the
+plugin's own `"swv"` then arrives on the port itself). Every string the page posts on the port reaches the listener,
+on the main thread. `setMessages( null, null )` turns it off. Requires, on top of the TWA link:
 
 - the relation `delegate_permission/common.use_as_origin` for the app in the site's `/.well-known/assetlinks.json`;
 - in the app's manifest: `<service android:name="androidx.browser.customtabs.PostMessageService" android:exported="true" />`.
 
-Without them, no message arrives (the TWA works as before). Page side:
+Without them, no message arrives (the TWA works as before). Chrome caches `assetlinks.json` like any resource: after
+adding the relation, a phone may keep the old file for a while (serve it with a short `Cache-Control`).
+
+The port arrives right after the page's `load` event: listen from an inline script in the page, not from a script
+loaded after `load`, or the message is lost.
 
 ```js
-window.addEventListener('message', e => {
-    if( e.data !== 'swv' || !e.ports?.[0] ) return;
-    const port = e.ports[0];
-    port.postMessage('carte');
+let port = null;
+addEventListener('message', e => {
+    if( port || !e.ports?.[0] || !e.origin.startsWith('android-app://') ) return;
+    port = e.ports[0];
 });
+// later, when the card enters
+port?.postMessage('carte');
 ```
 
 ## Fullscreen web view (iOS)

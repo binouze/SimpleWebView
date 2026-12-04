@@ -63,9 +63,10 @@ import java.util.Set;
  * seul moyen pour du code natif de l'appli (un lecteur de musique, par exemple) de savoir que la TWA n'est plus a l'ecran.
  *
  * Messages de la page (1.5.2) : setMessages(origine, ecouteur) fait ouvrir par Chrome un canal de messages avec la page
- * (PostMessage des TWA, Chrome 115 et plus) a chaque fin de chargement d'une page de la TWA ; la page recoit un premier
- * message « swv » dont event.ports[0] est le port vers l'appli, et ce qu'elle y poste arrive a l'ecouteur, sur le thread
- * principal. L'activite de l'appli etant en pause derriere la TWA, c'est au code natif de l'appli d'y repondre (jouer un
+ * (PostMessage des TWA, Chrome 115 et plus) a chaque fin de chargement d'une page de la TWA ; Chrome donne a la page le
+ * port vers l'appli dans un premier evenement message sans donnee, d'origine « android-app://<hote> » (event.ports[0] ;
+ * le « swv » du plugin arrive ensuite par le port lui-meme), juste apres le load : l'ecouter depuis un script en ligne.
+ * Ce que la page poste sur le port arrive a l'ecouteur, sur le thread principal. L'activite de l'appli etant en pause derriere la TWA, c'est au code natif de l'appli d'y repondre (jouer un
  * son au bon moment, par exemple). Exige, en plus du lien de la TWA : la relation
  * « delegate_permission/common.use_as_origin » pour l'appli dans l'assetlinks.json du site, et le service
  * androidx.browser.customtabs.PostMessageService (exported) dans le manifest de l'appli. Sans eux, aucun message.
@@ -231,7 +232,7 @@ public class SimpleWebViewTwa
                         principal.post(() -> surNavigation(evenement));
                     }
 
-                    // canal de messages pret (setMessages) : le premier message donne son port a la page
+                    // canal de messages pret (setMessages) : Chrome a donne le port a la page ; ce premier message passe par lui
                     @Override public void onMessageChannelReady(Bundle extras)
                     {
                         principal.post(SimpleWebViewTwa::surCanalPret);
