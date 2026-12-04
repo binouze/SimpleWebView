@@ -39,7 +39,7 @@ namespace com.binouze
         [DllImport( "__Internal")]
         private static extern void WK_setInspectable(bool inspectable);
         [DllImport( "__Internal")]
-        private static extern void WK_openFullscreen(string url, string cheminSplash, int couleurFond, float delai);
+        private static extern void WK_openFullscreen(string url, string cheminSplash, int couleurFond, float delai, [MarshalAs( UnmanagedType.U1 )] bool pauseUnity);
         [DllImport( "__Internal")]
         private static extern void WK_warmupFullscreen();
         #elif UNITY_ANDROID
@@ -277,14 +277,15 @@ namespace com.binouze
 
         /// <summary>
         /// (iOS) ouvre url en plein écran, à la manière d'une TWA : ni barre, ni adresse, ni bouton ; écran de démarrage
-        /// (splashImagePath, null = couleur de fond seule) jusqu'au premier chargement ; Unity en pause tant qu'elle est
-        /// ouverte. La page se ferme en naviguant vers un schéma de l'appli (CFBundleURLTypes), rendu à OnData. Liens
-        /// _blank dans un SFSafariViewController par-dessus. maxLoadingDelay : garde de chargement en secondes (0 =
-        /// aucune), comme OpenTwa, plus les erreurs HTTP (http_&lt;statut&gt;) et la perte du processus (processus).
-        /// Ailleurs qu'iOS : OpenWebView.
+        /// (splashImagePath, null = couleur de fond seule) jusqu'au premier chargement. La page se ferme en naviguant
+        /// vers un schéma de l'appli (CFBundleURLTypes), rendu à OnData. Liens _blank dans un SFSafariViewController
+        /// par-dessus. maxLoadingDelay : garde de chargement en secondes (0 = aucune), comme OpenTwa, plus les erreurs
+        /// HTTP (http_&lt;statut&gt;) et la perte du processus (processus). pauseUnity : Unity en pause tant que la vue
+        /// est ouverte ; à false (1.5.0), le jeu tourne derrière la vue, sa musique avec (baisser sa cadence d'images
+        /// en attendant revient à l'appelant). Ailleurs qu'iOS : OpenWebView.
         /// </summary>
         [UsedImplicitly]
-        public static void OpenFullscreen( string url, Action<string> OnData, Color32 backgroundColor, string splashImagePath = null, float maxLoadingDelay = 15f )
+        public static void OpenFullscreen( string url, Action<string> OnData, Color32 backgroundColor, string splashImagePath = null, float maxLoadingDelay = 15f, bool pauseUnity = true )
         {
             #if UNITY_IOS && !UNITY_EDITOR
             Log( "OpenFullscreen" );
@@ -302,7 +303,7 @@ namespace com.binouze
             // comme OpenWebView sur iOS : le focus n'est pas rendu par Unity pendant une vue de l'appli
             OnApplicationFocused( false );
             var couleur = (backgroundColor.r << 16) | (backgroundColor.g << 8) | backgroundColor.b;
-            WK_openFullscreen( url, splashImagePath ?? "", couleur, Mathf.Max( 0f, maxLoadingDelay ) );
+            WK_openFullscreen( url, splashImagePath ?? "", couleur, Mathf.Max( 0f, maxLoadingDelay ), pauseUnity );
             #else
             OpenWebView( url, OnData );
             #endif

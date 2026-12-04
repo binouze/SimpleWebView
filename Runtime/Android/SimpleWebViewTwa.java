@@ -58,6 +58,10 @@ import java.util.Set;
  * renvoyer lui-meme vers l'appli. Fermer la TWA : relancer l'activite de l'appli avec CLEAR_TOP | SINGLE_TOP, la TWA etant
  * lancee dans la tache de l'appli (rien dans l'API des Custom Tabs pour la fermer).
  *
+ * Evenements d'onglet (1.5.0) : setEcouteurOnglet recoit TAB_HIDDEN / TAB_SHOWN de la TWA (onglet cache : ecran eteint
+ * ou verrouille, autre appli), sur le thread principal. L'activite de l'appli etant en pause derriere la TWA, c'est le
+ * seul moyen pour du code natif de l'appli (un lecteur de musique, par exemple) de savoir que la TWA n'est plus a l'ecran.
+ *
  * Journal : tag SimpleWebView, lignes « twa ». Les URL ne sont jamais journalisees avec leur requete.
  */
 public class SimpleWebViewTwa
@@ -367,9 +371,30 @@ public class SimpleWebViewTwa
         if( pourquoi != null ) Log.d(TAG, "twa : garde levee (" + pourquoi + ")");
     }
 
+    /** ecouteur des evenements d'onglet de la TWA (voir l'en-tete) */
+    public interface EcouteurOnglet
+    {
+        /** faux : TAB_HIDDEN (ecran eteint ou verrouille, autre appli) ; vrai : TAB_SHOWN */
+        void ongletVisible(boolean visible);
+    }
+
+    private static volatile EcouteurOnglet ecouteurOnglet;
+
+    /** ecouteur des evenements d'onglet des TWA (null = aucun) ; appele sur le thread principal */
+    public static void setEcouteurOnglet(EcouteurOnglet ecouteur)
+    {
+        ecouteurOnglet = ecouteur;
+    }
+
     private static void surNavigation(int evenement)
     {
         Log.d(TAG, "twa : navigation " + nomEvenement(evenement) + (gardeEnCours != null ? " (garde armee)" : ""));
+        EcouteurOnglet ecouteur = ecouteurOnglet;
+        if( ecouteur != null && (evenement == CustomTabsCallback.TAB_HIDDEN || evenement == CustomTabsCallback.TAB_SHOWN) )
+        {
+            try { ecouteur.ongletVisible(evenement == CustomTabsCallback.TAB_SHOWN); }
+            catch( Throwable t ) { Log.e(TAG, "twa : ecouteur d'onglet", t); }
+        }
         if( gardeEnCours == null ) return;
         switch( evenement )
         {

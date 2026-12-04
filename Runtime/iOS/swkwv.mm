@@ -43,7 +43,8 @@ showNavigationButtons:(Boolean)showNavigationButtons
 @end
 
 // vue plein ecran (1.4.0) : Unity en pause tant qu'elle est ouverte, repris AVANT d'envoyer le message pour qu'il parte
-// tout de suite
+// tout de suite ; depuis 1.5.0, seulement si l'appelant le demande (pauseUnity), sinon le jeu tourne derriere la vue
+// (sa musique continue)
 static bool swvUnityEnPause = false;
 
 static void swvReprendreUnity()
@@ -102,7 +103,7 @@ extern "C"
         swvReprendreUnity();
     }
 
-    void WK_openFullscreen(const char *curl, const char *ccheminSplash, int couleurFond, float delai)
+    void WK_openFullscreen(const char *curl, const char *ccheminSplash, int couleurFond, float delai, bool pauseUnity)
     {
         if( isInit != TRUE )
             init();
@@ -118,7 +119,7 @@ extern "C"
                                                  delai:delai
                                                delegue:swvDeleguePleinEcran];
 
-        if( !swvUnityEnPause )
+        if( pauseUnity && !swvUnityEnPause )
         {
             swvUnityEnPause = true;
             UnityPause(1);

@@ -117,11 +117,19 @@ certificate), otherwise Chrome shows its address bar.
 
 with `res/xml/swv_fichiers.xml`: `<paths><files-path name="twa_splash" path="twa_splash/" /></paths>`.
 
+### Tab events for native code (1.5.0)
+
+The app's activity is paused behind the TWA, so the app gets no lifecycle event while the TWA is on screen. Native
+code of the app (a music player, for example) can listen to the TWA's tab events in Java:
+`SimpleWebViewTwa.setEcouteurOnglet( visible -> ... )` receives `false` on `TAB_HIDDEN` (screen off or locked, another
+app) and `true` on `TAB_SHOWN`, on the main thread. A Custom Tab fallback sends none.
+
 ## Fullscreen web view (iOS)
 
 The iOS counterpart of the TWA: a full-screen `WKWebView` with no button and no bar (status bar hidden), over a
 splash image, faded in once the page has loaded. The page closes it by navigating to a data scheme (as with
-`OpenWebView`); links in `_blank` open in an `SFSafariViewController` on top. Unity is paused while it is open.
+`OpenWebView`); links in `_blank` open in an `SFSafariViewController` on top. Unity is paused while it is open, unless
+`pauseUnity: false` (1.5.0): the game then keeps running behind the view, its music too (lower its frame rate meanwhile).
 
 ```csharp
     // early (e.g. after login): creates the web content process on about:blank, released on memory warning
