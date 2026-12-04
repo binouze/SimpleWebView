@@ -62,6 +62,14 @@ import java.util.Set;
  * ou verrouille, autre appli), sur le thread principal. L'activite de l'appli etant en pause derriere la TWA, c'est le
  * seul moyen pour du code natif de l'appli (un lecteur de musique, par exemple) de savoir que la TWA n'est plus a l'ecran.
  *
+ * Messages de la page (1.5.2) : setMessages(origine, ecouteur) fait ouvrir par Chrome un canal de messages avec la page
+ * (PostMessage des TWA, Chrome 115 et plus) a chaque fin de chargement d'une page de la TWA ; la page recoit un premier
+ * message « swv » dont event.ports[0] est le port vers l'appli, et ce qu'elle y poste arrive a l'ecouteur, sur le thread
+ * principal. L'activite de l'appli etant en pause derriere la TWA, c'est au code natif de l'appli d'y repondre (jouer un
+ * son au bon moment, par exemple). Exige, en plus du lien de la TWA : la relation
+ * « delegate_permission/common.use_as_origin » pour l'appli dans l'assetlinks.json du site, et le service
+ * androidx.browser.customtabs.PostMessageService (exported) dans le manifest de l'appli. Sans eux, aucun message.
+ *
  * Journal : tag SimpleWebView, lignes « twa ». Les URL ne sont jamais journalisees avec leur requete.
  */
 public class SimpleWebViewTwa
@@ -197,6 +205,12 @@ public class SimpleWebViewTwa
                     @Override public void onRelationshipValidationResult(int relation, Uri origineUri, boolean resultat, Bundle extras)
                     {
                         final String origine = origineDe(origineUri.toString());
+                        if( relation == CustomTabsService.RELATION_USE_AS_ORIGIN )
+                        {
+                            // verification faite a l'avance pour le canal de messages (setMessages) : rien a lancer
+                            Log.d(TAG, "twa : origine des messages " + origine + " verifiee = " + resultat);
+                            return;
+                        }
                         Log.d(TAG, "twa : lien appli <-> " + origine + " verifie = " + resultat);
                         principal.post(() -> {
                             originesDemandees.remove(origine);
@@ -216,6 +230,17 @@ public class SimpleWebViewTwa
                     {
                         principal.post(() -> surNavigation(evenement));
                     }
+
+                    // canal de messages pret (setMessages) : le premier message donne son port a la page
+                    @Override public void onMessageChannelReady(Bundle extras)
+                    {
+                        principal.post(SimpleWebViewTwa::surCanalPret);
+                    }
+
+                    @Override public void onPostMessage(String message, Bundle extras)
+                    {
+                        principal.post(() -> surMessage(message));
+                    }
                 });
                 paquetLie = paquet;
                 if( session == null ) { Log.e(TAG, "twa : session refusee par " + paquet); echecLiaison(); return; }
@@ -226,7 +251,7 @@ public class SimpleWebViewTwa
             {
                 // le navigateur a ete arrete (souvent : tue en arriere-plan) ; la prochaine ouverture refait la liaison
                 client = null; session = null; paquetLie = null; liaisonEnCours = false;
-                originesDemandees.clear(); originesVerifiees.clear();
+                originesDemandees.clear(); originesVerifiees.clear(); origineMessagesVerifiee = null;
                 Log.d(TAG, "twa : service deconnecte");
             }
         };
@@ -253,6 +278,17 @@ public class SimpleWebViewTwa
             Log.d(TAG, "twa : verification demandee pour " + origine + " (acceptee=" + demande + ")");
             if( demande ) originesDemandees.add(origine);
         }
+        verifierOrigineMessages();
+    }
+
+    /** fait verifier a l'avance l'origine des messages (relation use_as_origin), une fois par session */
+    private static void verifierOrigineMessages()
+    {
+        String origine = origineMessages;
+        if( session == null || origine == null || origine.equals(origineMessagesVerifiee) ) return;
+        boolean demande = session.validateRelationship(CustomTabsService.RELATION_USE_AS_ORIGIN, Uri.parse(origine), null);
+        Log.d(TAG, "twa : verification de l'origine des messages " + origine + " demandee (acceptee=" + demande + ")");
+        if( demande ) origineMessagesVerifiee = origine;
     }
 
     private static void lancer(Activity act, String url, List<String> origines, int couleur, String cheminSplash, float voile, int delaiMs)
@@ -386,9 +422,62 @@ public class SimpleWebViewTwa
         ecouteurOnglet = ecouteur;
     }
 
+    /** ecouteur des messages de la page (voir l'en-tete) */
+    public interface EcouteurMessages
+    {
+        /** texte poste par la page sur le port recu */
+        void message(String texte);
+    }
+
+    private static volatile String           origineMessages;
+    private static volatile EcouteurMessages ecouteurMessages;
+    private static String                    origineMessagesVerifiee;
+
+    /**
+     * Canal de messages avec les pages de la TWA (voir l'en-tete) : origine = l'origine de la page (https://domaine),
+     * ecouteur appele sur le thread principal. null, null : plus de canal. A poser avant l'ouverture ; la verification
+     * de l'origine part tout de suite si Chrome est deja lie.
+     */
+    public static void setMessages(final String origine, final EcouteurMessages ecouteur)
+    {
+        final String o = origine == null || origine.isEmpty() ? null : origineDe(origine);
+        principal.post(() -> {
+            origineMessages  = o;
+            ecouteurMessages = o == null ? null : ecouteur;
+            verifierOrigineMessages();
+        });
+    }
+
+    /** page chargee : demande du canal de messages (Chrome le cree pour la page affichee) */
+    private static void demanderCanal()
+    {
+        String origine = origineMessages;
+        if( origine == null || session == null ) return;
+        Uri u = Uri.parse(origine);
+        boolean demande = session.requestPostMessageChannel(u, u, new Bundle());
+        Log.d(TAG, "twa : canal de messages demande pour " + origine + " (accepte=" + demande + ")");
+    }
+
+    private static void surCanalPret()
+    {
+        if( session == null ) return;
+        int r = session.postMessage("swv", null);
+        Log.d(TAG, "twa : canal de messages pret, port envoye a la page (resultat " + r + ")");
+    }
+
+    private static void surMessage(String message)
+    {
+        EcouteurMessages ecouteur = ecouteurMessages;
+        Log.d(TAG, "twa : message de la page : " + message + (ecouteur == null ? " (pas d'ecouteur)" : ""));
+        if( ecouteur == null ) return;
+        try { ecouteur.message(message); }
+        catch( Throwable t ) { Log.e(TAG, "twa : ecouteur de messages", t); }
+    }
+
     private static void surNavigation(int evenement)
     {
         Log.d(TAG, "twa : navigation " + nomEvenement(evenement) + (gardeEnCours != null ? " (garde armee)" : ""));
+        if( evenement == CustomTabsCallback.NAVIGATION_FINISHED ) demanderCanal();
         EcouteurOnglet ecouteur = ecouteurOnglet;
         if( ecouteur != null && (evenement == CustomTabsCallback.TAB_HIDDEN || evenement == CustomTabsCallback.TAB_SHOWN) )
         {

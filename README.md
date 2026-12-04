@@ -124,6 +124,28 @@ code of the app (a music player, for example) can listen to the TWA's tab events
 `SimpleWebViewTwa.setEcouteurOnglet( visible -> ... )` receives `false` on `TAB_HIDDEN` (screen off or locked, another
 app) and `true` on `TAB_SHOWN`, on the main thread. A Custom Tab fallback sends none.
 
+### Messages from the page to native code (1.5.2)
+
+The page can tell the app's native code when something happens (the card it shows has entered, so the app plays a
+sound: Chrome lets a page play sound only after a tap in it). In Java, before opening the TWA:
+`SimpleWebViewTwa.setMessages( "https://site", texte -> ... )`. After each page load in the TWA, the plugin asks Chrome
+(115 or later) for a PostMessage channel with that origin; once it is ready, the page receives a first message `"swv"`
+whose `event.ports[0]` is the port to the app, and every string the page posts on it reaches the listener, on the
+main thread. `setMessages( null, null )` turns it off. Requires, on top of the TWA link:
+
+- the relation `delegate_permission/common.use_as_origin` for the app in the site's `/.well-known/assetlinks.json`;
+- in the app's manifest: `<service android:name="androidx.browser.customtabs.PostMessageService" android:exported="true" />`.
+
+Without them, no message arrives (the TWA works as before). Page side:
+
+```js
+window.addEventListener('message', e => {
+    if( e.data !== 'swv' || !e.ports?.[0] ) return;
+    const port = e.ports[0];
+    port.postMessage('carte');
+});
+```
+
 ## Fullscreen web view (iOS)
 
 The iOS counterpart of the TWA: a full-screen `WKWebView` with no button and no bar (status bar hidden), over a
